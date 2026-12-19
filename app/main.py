@@ -76,22 +76,35 @@ async def _watch_snapshot_pointer(
             logger.warning("Snapshot pointer watcher failed.", exc_info=True)
 
 
+async def _refresh_snapshot_once(
+    gateway: MonumentaGateway,
+    weight_config: Mapping[str, ObjectiveWeightConfig],
+    snapshot_store: SnapshotStore,
+) -> None:
+    snapshot = await build_snapshot(gateway, weight_config)
+    await snapshot_store.write(snapshot)
+    logger.info(
+        "In-process snapshot refresh: %d objectives, %d players.",
+        len(snapshot.objectives),
+        len(snapshot.players),
+    )
+
+
 async def _refresh_snapshot_loop(
     gateway: MonumentaGateway,
     weight_config: Mapping[str, ObjectiveWeightConfig],
     snapshot_store: SnapshotStore,
     interval_seconds: int,
 ) -> None:
+    try:
+        if await snapshot_store.get_current() is None:
+            await _refresh_snapshot_once(gateway, weight_config, snapshot_store)
+    except Exception:
+        logger.exception("Initial in-process snapshot refresh failed.")
     while True:
         await asyncio.sleep(interval_seconds)
         try:
-            snapshot = await build_snapshot(gateway, weight_config)
-            await snapshot_store.write(snapshot)
-            logger.info(
-                "In-process snapshot refresh: %d objectives, %d players.",
-                len(snapshot.objectives),
-                len(snapshot.players),
-            )
+            await _refresh_snapshot_once(gateway, weight_config, snapshot_store)
         except Exception:
             logger.exception("In-process snapshot refresh failed.")
 
