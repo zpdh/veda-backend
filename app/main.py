@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.cache import AsyncTTLCache
@@ -25,13 +26,63 @@ from app.core.logging import configure_logging
 from app.core.middleware import RequestIDMiddleware, TimingMiddleware
 from app.domain.weight import ObjectiveWeightConfig
 from app.integrations.monumenta.client import MonumentaClient
-from app.ports import AsyncCache, MonumentaGateway
+from app.ports import AsyncCache, MonumentaGateway, SnapshotStore
+from app.snapshot.builder import build_snapshot
+from app.snapshot.store import FileSnapshotStore
 
 logger = logging.getLogger(__name__)
+
+SNAPSHOT_WATCH_INTERVAL_SECONDS = 2.0
 
 
 class HealthResponse(BaseModel):
     status: str
+
+
+class SnapshotMeta(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    generated_at: str = Field(alias="generatedAt")
+    objectives: int
+    players: int
+
+
+class MetaResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    snapshot: SnapshotMeta | None
+
+
+async def _watch_snapshot_pointer(
+    snapshot_store: SnapshotStore,
+    interval: float = SNAPSHOT_WATCH_INTERVAL_SECONDS,
+) -> None:
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await snapshot_store.get_current()
+        except Exception:
+            logger.warning("Snapshot pointer watcher failed.", exc_info=True)
+
+
+async def _refresh_snapshot_loop(
+    gateway: MonumentaGateway,
+    weight_config: Mapping[str, ObjectiveWeightConfig],
+    snapshot_store: SnapshotStore,
+    interval_seconds: int,
+) -> None:
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            snapshot = await build_snapshot(gateway, weight_config)
+            await snapshot_store.write(snapshot)
+            logger.info(
+                "In-process snapshot refresh: %d objectives, %d players.",
+                len(snapshot.objectives),
+                len(snapshot.players),
+            )
+        except Exception:
+            logger.exception("In-process snapshot refresh failed.")
 
 
 @asynccontextmanager
@@ -53,7 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     weight_config: dict[str, ObjectiveWeightConfig]
     try:
         weight_config = load_weight_config(settings.leaderboard_config_path)
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         logger.warning(
             "Could not load leaderboard config from %s: %s",
             settings.leaderboard_config_path,
@@ -61,14 +112,45 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         weight_config = {}
 
+    snapshot_store: SnapshotStore | None = app.state.snapshot_store
+    if snapshot_store is None:
+        snapshot_store = FileSnapshotStore(
+            settings.snapshot_dir,
+            keep=settings.snapshot_keep,
+        )
+
     app.state.http_client = http_client
     app.state.gateway = gateway
     app.state.cache = cache
     app.state.weight_config = weight_config
+    app.state.snapshot_store = snapshot_store
+
+    try:
+        await snapshot_store.load()
+    except Exception:
+        logger.warning("Snapshot load failed at startup.", exc_info=True)
+
+    background_tasks: list[asyncio.Task[None]] = [
+        asyncio.create_task(_watch_snapshot_pointer(snapshot_store))
+    ]
+    if settings.snapshot_refresh_seconds > 0:
+        background_tasks.append(
+            asyncio.create_task(
+                _refresh_snapshot_loop(
+                    gateway,
+                    weight_config,
+                    snapshot_store,
+                    settings.snapshot_refresh_seconds,
+                )
+            )
+        )
 
     try:
         yield
     finally:
+        for task in background_tasks:
+            task.cancel()
+        await asyncio.gather(*background_tasks, return_exceptions=True)
         if http_client is not None:
             await http_client.aclose()
 
@@ -78,15 +160,26 @@ def create_app(
     *,
     gateway: MonumentaGateway | None = None,
     cache: AsyncCache | None = None,
+    snapshot_store: SnapshotStore | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     app = FastAPI(title="Veda API", version="1.0.0", lifespan=lifespan)
+
+    resolved_snapshot_store: SnapshotStore = (
+        snapshot_store
+        if snapshot_store is not None
+        else FileSnapshotStore(
+            resolved_settings.snapshot_dir,
+            keep=resolved_settings.snapshot_keep,
+        )
+    )
 
     app.state.settings = resolved_settings
     app.state.gateway = gateway
     app.state.cache = cache
     app.state.http_client = None
     app.state.weight_config = {}
+    app.state.snapshot_store = resolved_snapshot_store
 
     app.add_exception_handler(AppError, app_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
@@ -106,6 +199,20 @@ def create_app(
     @app.get("/api/v1/healthz", response_model=HealthResponse)
     async def healthz() -> HealthResponse:
         return HealthResponse(status="ok")
+
+    @app.get("/api/v1/meta", response_model=MetaResponse)
+    async def meta() -> MetaResponse:
+        store: SnapshotStore | None = app.state.snapshot_store
+        snapshot = await store.get_current() if store is not None else None
+        if snapshot is None:
+            return MetaResponse(snapshot=None)
+        return MetaResponse(
+            snapshot=SnapshotMeta(
+                generatedAt=snapshot.generated_at,
+                objectives=len(snapshot.objectives),
+                players=len(snapshot.players),
+            )
+        )
 
     return app
 
