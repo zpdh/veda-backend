@@ -45,7 +45,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         http_client = create_http_client(settings)
         gateway = MonumentaClient(http_client)
 
-    cache: AsyncCache = app.state.cache or AsyncTTLCache()
+    existing_cache: AsyncCache | None = app.state.cache
+    cache: AsyncCache = (
+        existing_cache if existing_cache is not None else AsyncTTLCache()
+    )
 
     weight_config: dict[str, ObjectiveWeightConfig]
     try:
@@ -67,7 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         if http_client is not None:
-            await http_client.close()
+            await http_client.aclose()
 
 
 def create_app(

@@ -47,22 +47,22 @@ class AsyncTTLCache:
             return cast(T, slot.value)
 
         if slot.task is not None and not slot.task.done():
-            return await self._await_refresh(slot)
+            return cast(T, await self._await_refresh(slot))
 
         task = asyncio.create_task(self._load(slot, ttl_seconds, loader))
         task.add_done_callback(_consume_exception)
         slot.task = task
-        return await self._await_refresh(slot)
+        return cast(T, await self._await_refresh(slot))
 
-    async def _await_refresh(self, slot: _Slot) -> T:
+    async def _await_refresh(self, slot: _Slot) -> object:
         assert slot.task is not None
         try:
             value = await asyncio.shield(slot.task)
         except Exception:
             if slot.has_value:
-                return cast(T, slot.value)
+                return slot.value
             raise
-        return cast(T, value)
+        return value
 
     async def _load(
         self,

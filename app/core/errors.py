@@ -137,7 +137,7 @@ def _error_response(
     details: dict[str, object] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
-        error_code=error_code,
+        errorCode=error_code,
         message=message,
         details=details,
     )

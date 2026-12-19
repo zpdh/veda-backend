@@ -56,14 +56,14 @@ def load_weight_config(path: str | Path) -> dict[str, ObjectiveWeightConfig]:
         ) from exc
 
     if not isinstance(raw, dict):
-        raise ValueError(
+        raise TypeError(
             f"Leaderboard config at {config_path} must be a JSON object."
         )
 
     result: dict[str, ObjectiveWeightConfig] = {}
     for objective, entry in raw.items():
         if not isinstance(objective, str) or not isinstance(entry, dict):
-            raise ValueError(
+            raise TypeError(
                 f"Leaderboard config at {config_path} has an invalid entry "
                 f"for objective {objective!r}."
             )
