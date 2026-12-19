@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 import pytest
 
 from app.core.cache import AsyncTTLCache
+from app.core.config import PLAYER_HEAD_TTL_SECONDS
+from app.core.errors import rate_limited, upstream_unavailable
 from app.domain.models import (
     PlayerEntry,
     PlayerProfile,
@@ -301,3 +305,205 @@ async def test_player_profile_without_snapshot_returns_503(
 
     assert response.status_code == 503
     assert_error_envelope(response.json(), "ERR_SNAPSHOT_UNAVAILABLE")
+
+
+class _FakeHeadProvider:
+    def __init__(self, image: bytes = b"\x89PNG\r\n\x1a\nhead") -> None:
+        self.image = image
+        self.calls: list[str] = []
+        self.error: Exception | None = None
+
+    async def get_head(self, player: str) -> bytes:
+        self.calls.append(player)
+        if self.error is not None:
+            raise self.error
+        return self.image
+
+
+async def test_player_head_returns_png_and_is_cached(tmp_path: Path) -> None:
+    await _write_snapshot(tmp_path)
+    provider = _FakeHeadProvider()
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=provider,
+    )
+
+    async with client_for(app) as client:
+        first = await client.get("/api/v1/players/Alice/head")
+        second = await client.get("/api/v1/players/alice/head")
+
+    assert first.status_code == 200
+    assert first.headers["content-type"] == "image/png"
+    assert first.headers["cache-control"].startswith("public, max-age=")
+    assert first.headers["x-content-type-options"] == "nosniff"
+    assert first.content == provider.image
+    assert second.status_code == 200
+    assert second.content == provider.image
+    assert provider.calls == ["Alice"]
+
+
+async def test_player_head_unknown_player_returns_404(tmp_path: Path) -> None:
+    await _write_snapshot(tmp_path)
+    provider = _FakeHeadProvider()
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=provider,
+    )
+
+    async with client_for(app) as client:
+        response = await client.get("/api/v1/players/NoSuchPlayer/head")
+
+    assert response.status_code == 404
+    assert_error_envelope(response.json(), "ERR_PLAYER_NOT_FOUND")
+    assert provider.calls == []
+
+
+async def test_player_head_provider_error_returns_502(tmp_path: Path) -> None:
+    await _write_snapshot(tmp_path)
+    provider = _FakeHeadProvider()
+    provider.error = upstream_unavailable("head provider down")
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=provider,
+    )
+
+    async with client_for(app) as client:
+        response = await client.get("/api/v1/players/Alice/head")
+
+    assert response.status_code == 502
+    assert_error_envelope(response.json(), "ERR_UPSTREAM_UNAVAILABLE")
+
+
+async def test_player_head_rate_limited_returns_429_with_retry_after(
+    tmp_path: Path,
+) -> None:
+    await _write_snapshot(tmp_path)
+    provider = _FakeHeadProvider()
+    provider.error = rate_limited(
+        "head provider rate limited",
+        retry_after_seconds=12.0,
+    )
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=provider,
+    )
+
+    async with client_for(app) as client:
+        response = await client.get("/api/v1/players/Alice/head")
+
+    assert response.status_code == 429
+    assert_error_envelope(response.json(), "ERR_RATE_LIMITED")
+    assert response.headers["retry-after"] == "12"
+
+
+async def test_player_head_without_snapshot_returns_503(tmp_path: Path) -> None:
+    provider = _FakeHeadProvider()
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=provider,
+    )
+
+    async with client_for(app) as client:
+        response = await client.get("/api/v1/players/Alice/head")
+
+    assert response.status_code == 503
+    assert_error_envelope(response.json(), "ERR_SNAPSHOT_UNAVAILABLE")
+    assert provider.calls == []
+
+
+async def test_player_head_is_served_from_disk_cache_after_restart(
+    tmp_path: Path,
+) -> None:
+    await _write_snapshot(tmp_path)
+    first_provider = _FakeHeadProvider(image=b"first-image")
+    first_app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=first_provider,
+    )
+
+    async with client_for(first_app) as client:
+        first = await client.get("/api/v1/players/Alice/head")
+    assert first.status_code == 200
+    assert first_provider.calls == ["Alice"]
+
+    second_provider = _FakeHeadProvider(image=b"second-image")
+    second_app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=second_provider,
+    )
+
+    async with client_for(second_app) as client:
+        second = await client.get("/api/v1/players/Alice/head")
+
+    assert second.status_code == 200
+    assert second.content == b"first-image"
+    assert second_provider.calls == []
+
+
+async def test_player_head_serves_stale_disk_entry_when_provider_fails(
+    tmp_path: Path,
+) -> None:
+    await _write_snapshot(tmp_path)
+    provider = _FakeHeadProvider(image=b"cached-image")
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=provider,
+    )
+
+    async with client_for(app) as client:
+        first = await client.get("/api/v1/players/Alice/head")
+    assert first.status_code == 200
+
+    old = time.time() - PLAYER_HEAD_TTL_SECONDS * 2
+    head_files = list((tmp_path / "heads").glob("*.png"))
+    assert head_files
+    for path in head_files:
+        os.utime(path, (old, old))
+
+    failing = _FakeHeadProvider()
+    failing.error = upstream_unavailable(
+        "rate limited",
+        {"status": 429},
+    )
+    restarted = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+        head_provider=failing,
+    )
+
+    async with client_for(restarted) as client:
+        response = await client.get("/api/v1/players/Alice/head")
+        again = await client.get("/api/v1/players/Alice/head")
+
+    assert response.status_code == 200
+    assert response.content == b"cached-image"
+    assert again.status_code == 200
+    assert again.content == b"cached-image"
+    # The stale fallback is not cached as fresh, so the provider is retried.
+    assert failing.calls == ["Alice", "Alice"]

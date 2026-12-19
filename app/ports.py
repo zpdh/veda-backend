@@ -31,6 +31,21 @@ class SnapshotStore(Protocol):
     async def write(self, snapshot: Snapshot) -> str: ...
 
 
+class PlayerHeadProvider(Protocol):
+    async def get_head(self, player: str) -> bytes: ...
+
+
+class PlayerHeadStore(Protocol):
+    async def get(
+        self,
+        key: str,
+        *,
+        max_age_seconds: float | None = None,
+    ) -> bytes | None: ...
+
+    async def set(self, key: str, image: bytes) -> None: ...
+
+
 class AsyncCache(Protocol):
     async def get_or_set(
         self,

@@ -39,6 +39,7 @@ def make_settings(tmp_path: Path) -> Settings:
     return Settings(
         leaderboard_config_path=str(REPO_ROOT / "config" / "leaderboards.json"),
         snapshot_dir=str(tmp_path),
+        player_head_cache_dir=str(tmp_path / "heads"),
     )
 
 

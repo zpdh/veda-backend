@@ -12,10 +12,14 @@ LEADERBOARD_PAGE_TTL_SECONDS = 300
 ADVANCEMENT_TTL_SECONDS = 600
 ADVANCEMENT_DEFINITIONS_TTL_SECONDS = 3600
 OBJECTIVES_TTL_SECONDS = 3600
+PLAYER_HEAD_TTL_SECONDS = 21600
 
 
 class Settings(BaseSettings):
     monumenta_api_url: str = "https://api.playmonumenta.com"
+    player_head_base_url: str = "https://minotar.net"
+    player_head_cache_dir: str = "data/heads"
+    player_head_cache_max_files: int = 5000
     cors_origins: str = "*"
     snapshot_dir: str = "data/snapshots"
     snapshot_refresh_seconds: int = 0

@@ -21,15 +21,23 @@ from app.core.errors import (
     unhandled_exception_handler,
     validation_error_handler,
 )
-from app.core.http import create_http_client
+from app.core.http import create_head_http_client, create_http_client
 from app.core.logging import configure_logging
 from app.core.middleware import RequestIDMiddleware, TimingMiddleware
 from app.domain.weight import ObjectiveWeightConfig
 from app.features.advancements.router import router as advancements_router
 from app.features.leaderboards.router import router as leaderboards_router
+from app.features.players.head_store import FilePlayerHeadStore
 from app.features.players.router import router as players_router
+from app.integrations.minecraft.head import PlayerHeadClient
 from app.integrations.monumenta.client import MonumentaClient
-from app.ports import AsyncCache, MonumentaGateway, SnapshotStore
+from app.ports import (
+    AsyncCache,
+    MonumentaGateway,
+    PlayerHeadProvider,
+    PlayerHeadStore,
+    SnapshotStore,
+)
 from app.snapshot.builder import build_snapshot
 from app.snapshot.store import FileSnapshotStore
 
@@ -118,6 +126,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         existing_cache if existing_cache is not None else AsyncTTLCache()
     )
 
+    head_provider: PlayerHeadProvider | None = app.state.head_provider
+    head_http_client: httpx.AsyncClient | None = None
+    if head_provider is None:
+        head_http_client = create_head_http_client(settings)
+        head_provider = PlayerHeadClient(
+            head_http_client,
+            base_url=settings.player_head_base_url,
+        )
+
+    head_store: PlayerHeadStore = app.state.head_store
+
     weight_config = _load_weight_config_or_empty(settings)
 
     snapshot_store: SnapshotStore | None = app.state.snapshot_store
@@ -130,6 +149,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.http_client = http_client
     app.state.gateway = gateway
     app.state.cache = cache
+    app.state.head_provider = head_provider
+    app.state.head_store = head_store
     app.state.weight_config = weight_config
     app.state.snapshot_store = snapshot_store
 
@@ -161,6 +182,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await asyncio.gather(*background_tasks, return_exceptions=True)
         if http_client is not None:
             await http_client.aclose()
+        if head_http_client is not None:
+            await head_http_client.aclose()
 
 
 def create_app(
@@ -169,6 +192,8 @@ def create_app(
     gateway: MonumentaGateway | None = None,
     cache: AsyncCache | None = None,
     snapshot_store: SnapshotStore | None = None,
+    head_provider: PlayerHeadProvider | None = None,
+    head_store: PlayerHeadStore | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     app = FastAPI(title="Veda API", version="1.0.0", lifespan=lifespan)
@@ -185,6 +210,15 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.gateway = gateway
     app.state.cache = cache
+    app.state.head_provider = head_provider
+    app.state.head_store = (
+        head_store
+        if head_store is not None
+        else FilePlayerHeadStore(
+            resolved_settings.player_head_cache_dir,
+            max_files=resolved_settings.player_head_cache_max_files,
+        )
+    )
     app.state.http_client = None
     app.state.weight_config = _load_weight_config_or_empty(resolved_settings)
     app.state.snapshot_store = resolved_snapshot_store

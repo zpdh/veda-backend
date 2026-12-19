@@ -15,6 +15,7 @@ cases and are exported for downstream feature slices.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import cast
@@ -51,18 +52,22 @@ class AppError(Exception):
     error_code: str
     message: str
     details: dict[str, object] | None
+    headers: dict[str, str] | None
 
     def __init__(
         self,
         error: ErrorDescription | Errors,
         message: str,
         details: dict[str, object] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> None:
         description = error.value if isinstance(error, Errors) else error
         self.status_code = description.status_code
         self.error_code = description.error_code
         self.message = message
         self.details = details
+        self.headers = headers
         super().__init__(message)
 
 
@@ -119,8 +124,13 @@ def upstream_timeout(
 def rate_limited(
     message: str = "Rate limit exceeded.",
     details: dict[str, object] | None = None,
+    *,
+    retry_after_seconds: float | None = None,
 ) -> AppError:
-    return AppError(Errors.RATE_LIMITED, message, details)
+    headers = None
+    if retry_after_seconds is not None:
+        headers = {"Retry-After": str(max(1, math.ceil(retry_after_seconds)))}
+    return AppError(Errors.RATE_LIMITED, message, details, headers=headers)
 
 
 def internal_error(
@@ -135,6 +145,7 @@ def _error_response(
     error_code: str,
     message: str,
     details: dict[str, object] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
         errorCode=error_code,
@@ -144,6 +155,7 @@ def _error_response(
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(mode="json", by_alias=True),
+        headers=headers,
     )
 
 
@@ -154,6 +166,7 @@ async def app_error_handler(_request: Request, exc: Exception) -> JSONResponse:
         error.error_code,
         error.message,
         error.details,
+        error.headers,
     )
 
 
