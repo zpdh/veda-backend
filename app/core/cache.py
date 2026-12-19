@@ -10,6 +10,8 @@ T = TypeVar("T")
 
 _MISSING = object()
 
+DEFAULT_MAX_ENTRIES = 4096
+
 
 @dataclass(slots=True)
 class _Slot:
@@ -25,10 +27,17 @@ class AsyncTTLCache:
     Concurrent misses for the same key share a single loader call. Expired
     entries are kept so that a failed refresh can still serve the stale value;
     if no stale value exists, the loader exception propagates to all waiters.
+    The number of entries is bounded; failed loads do not leave slots behind.
     """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        max_entries: int = DEFAULT_MAX_ENTRIES,
+    ) -> None:
         self._clock = clock
+        self._max_entries = max(1, max_entries)
         self._slots: dict[str, _Slot] = {}
 
     async def get_or_set(
@@ -39,6 +48,7 @@ class AsyncTTLCache:
     ) -> T:
         slot = self._slots.get(key)
         if slot is None:
+            self._evict_if_needed(self._clock())
             slot = _Slot()
             self._slots[key] = slot
 
@@ -49,7 +59,7 @@ class AsyncTTLCache:
         if slot.task is not None and not slot.task.done():
             return cast(T, await self._await_refresh(slot))
 
-        task = asyncio.create_task(self._load(slot, ttl_seconds, loader))
+        task = asyncio.create_task(self._load(key, slot, ttl_seconds, loader))
         task.add_done_callback(_consume_exception)
         slot.task = task
         return cast(T, await self._await_refresh(slot))
@@ -66,6 +76,7 @@ class AsyncTTLCache:
 
     async def _load(
         self,
+        key: str,
         slot: _Slot,
         ttl_seconds: float,
         loader: Callable[[], Awaitable[T]],
@@ -76,6 +87,8 @@ class AsyncTTLCache:
         except BaseException:
             if slot.task is current:
                 slot.task = None
+                if not slot.has_value and self._slots.get(key) is slot:
+                    self._slots.pop(key, None)
             raise
         slot.value = value
         slot.has_value = True
@@ -83,6 +96,22 @@ class AsyncTTLCache:
         if slot.task is current:
             slot.task = None
         return value
+
+    def _evict_if_needed(self, now: float) -> None:
+        if len(self._slots) < self._max_entries:
+            return
+        for key, slot in list(self._slots.items()):
+            if len(self._slots) < self._max_entries:
+                return
+            if slot.task is not None and not slot.task.done():
+                continue
+            if not slot.has_value or now >= slot.expires_at:
+                self._slots.pop(key, None)
+        for key, slot in list(self._slots.items()):
+            if len(self._slots) < self._max_entries:
+                return
+            if slot.task is None or slot.task.done():
+                self._slots.pop(key, None)
 
     async def clear(self) -> None:
         tasks = [

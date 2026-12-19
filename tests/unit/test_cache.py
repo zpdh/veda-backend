@@ -85,6 +85,37 @@ async def test_error_propagates_without_stale_value() -> None:
         await cache.get_or_set("key", 60.0, failing_loader)
 
 
+async def test_failed_load_does_not_keep_slot() -> None:
+    cache = AsyncTTLCache()
+
+    async def failing_loader() -> str:
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError, match="boom"):
+        await cache.get_or_set("key", 60.0, failing_loader)
+
+    assert len(cache._slots) == 0
+
+
+async def test_entries_are_bounded_and_evict_oldest() -> None:
+    cache = AsyncTTLCache(max_entries=2)
+    calls: list[str] = []
+
+    def loader_for(name: str):
+        async def loader() -> str:
+            calls.append(name)
+            return name
+
+        return loader
+
+    assert await cache.get_or_set("a", 60.0, loader_for("a")) == "a"
+    assert await cache.get_or_set("b", 60.0, loader_for("b")) == "b"
+    assert await cache.get_or_set("c", 60.0, loader_for("c")) == "c"
+    assert await cache.get_or_set("a", 60.0, loader_for("a")) == "a"
+    assert calls == ["a", "b", "c", "a"]
+    assert len(cache._slots) == 2
+
+
 async def test_different_keys_are_independent() -> None:
     cache = AsyncTTLCache()
     calls: list[str] = []
