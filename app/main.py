@@ -25,6 +25,9 @@ from app.core.http import create_http_client
 from app.core.logging import configure_logging
 from app.core.middleware import RequestIDMiddleware, TimingMiddleware
 from app.domain.weight import ObjectiveWeightConfig
+from app.features.advancements.router import router as advancements_router
+from app.features.leaderboards.router import router as leaderboards_router
+from app.features.players.router import router as players_router
 from app.integrations.monumenta.client import MonumentaClient
 from app.ports import AsyncCache, MonumentaGateway, SnapshotStore
 from app.snapshot.builder import build_snapshot
@@ -85,6 +88,20 @@ async def _refresh_snapshot_loop(
             logger.exception("In-process snapshot refresh failed.")
 
 
+def _load_weight_config_or_empty(
+    settings: Settings,
+) -> dict[str, ObjectiveWeightConfig]:
+    try:
+        return load_weight_config(settings.leaderboard_config_path)
+    except (ValueError, TypeError) as exc:
+        logger.warning(
+            "Could not load leaderboard config from %s: %s",
+            settings.leaderboard_config_path,
+            exc,
+        )
+        return {}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
@@ -101,16 +118,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         existing_cache if existing_cache is not None else AsyncTTLCache()
     )
 
-    weight_config: dict[str, ObjectiveWeightConfig]
-    try:
-        weight_config = load_weight_config(settings.leaderboard_config_path)
-    except (ValueError, TypeError) as exc:
-        logger.warning(
-            "Could not load leaderboard config from %s: %s",
-            settings.leaderboard_config_path,
-            exc,
-        )
-        weight_config = {}
+    weight_config = _load_weight_config_or_empty(settings)
 
     snapshot_store: SnapshotStore | None = app.state.snapshot_store
     if snapshot_store is None:
@@ -178,7 +186,7 @@ def create_app(
     app.state.gateway = gateway
     app.state.cache = cache
     app.state.http_client = None
-    app.state.weight_config = {}
+    app.state.weight_config = _load_weight_config_or_empty(resolved_settings)
     app.state.snapshot_store = resolved_snapshot_store
 
     app.add_exception_handler(AppError, app_error_handler)
@@ -213,6 +221,10 @@ def create_app(
                 players=len(snapshot.players),
             )
         )
+
+    app.include_router(leaderboards_router)
+    app.include_router(players_router)
+    app.include_router(advancements_router)
 
     return app
 
