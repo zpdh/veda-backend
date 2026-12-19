@@ -1,0 +1,13 @@
+{
+  "Zenith": {"estimatedTimePerCompletionMinutes": 15, "groupSize": 4},
+  "TwistedXWins": {"estimatedTimePerCompletionMinutes": 5, "groupSize": 2},
+  "Aurora": {"estimatedTimePerCompletionMinutes": 4, "groupSize": 4},
+  "Hexfall": {"estimatedTimePerCompletionMinutes": 8, "groupSize": 4},
+  "SKT": {"estimatedTimePerCompletionMinutes": 4, "groupSize": 4},
+  "SKTH": {"estimatedTimePerCompletionMinutes": 15, "groupSize": 4},
+  "GodsporeWins": {"estimatedTimePerCompletionMinutes": 4, "groupSize": 4},
+  "Portal": {"estimatedTimePerCompletionMinutes": 3, "groupSize": 4},
+  "MasqueradersRuin": {"estimatedTimePerCompletionMinutes": 8, "groupSize": 6},
+  "SKRCombatRooms": {"estimatedTimePerCompletionMinutes": 4, "groupSize": 1},
+  "SKRPuzzleRooms": {"estimatedTimePerCompletionMinutes": 4, "groupSize": 1}
+}
