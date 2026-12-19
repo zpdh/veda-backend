@@ -36,6 +36,9 @@ class WeightLeaderboardResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
     generated_at: str = Field(alias="generatedAt")
+    page: int
+    limit: int
+    total: int
     entries: list[WeightEntrySchema]
 
 
@@ -77,10 +80,16 @@ def objectives_response(
 
 def weight_leaderboard_response(
     generated_at: str,
+    page: int,
+    limit: int,
+    total: int,
     entries: tuple[WeightEntry, ...],
 ) -> WeightLeaderboardResponse:
     return WeightLeaderboardResponse(
         generatedAt=generated_at,
+        page=page,
+        limit=limit,
+        total=total,
         entries=[
             WeightEntrySchema(
                 rank=entry.rank,

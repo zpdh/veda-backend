@@ -354,19 +354,114 @@ async def test_weight_leaderboard_is_served_from_snapshot(
     )
 
     async with client_for(app) as client:
-        response = await client.get("/api/v1/leaderboards/weight")
+        response = await client.get("/api/v1/leaderboards/weight?page=1&limit=2")
 
     assert response.status_code == 200
     body = response.json()
     assert body == {
         "generatedAt": "2026-12-18T12:00:00+00:00",
+        "page": 1,
+        "limit": 2,
+        "total": 3,
         "entries": [
             {"rank": 1, "player": "Alice", "weight": 1292.0},
             {"rank": 2, "player": "Bob", "weight": 10.5},
-            {"rank": 3, "player": "Charlie", "weight": 3.33},
         ],
     }
-    assert set(body.keys()) == {"generatedAt", "entries"}
+    assert set(body.keys()) == {
+        "generatedAt",
+        "page",
+        "limit",
+        "total",
+        "entries",
+    }
+
+
+async def test_weight_leaderboard_paginates_remaining_entries(
+    tmp_path: Path,
+) -> None:
+    snapshot = Snapshot(
+        generated_at="2026-12-18T12:00:00+00:00",
+        objectives=(),
+        weight_leaderboard=(
+            WeightEntry(rank=1, player="Alice", weight=100.0),
+            WeightEntry(rank=2, player="Bob", weight=50.0),
+            WeightEntry(rank=3, player="Charlie", weight=10.0),
+        ),
+        players={},
+    )
+    await FileSnapshotStore(tmp_path).write(snapshot)
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=RecordingGateway(),
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+    )
+
+    async with client_for(app) as client:
+        response = await client.get("/api/v1/leaderboards/weight?page=2&limit=2")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["page"] == 2
+    assert body["total"] == 3
+    assert body["entries"] == [{"rank": 3, "player": "Charlie", "weight": 10.0}]
+
+
+async def test_leaderboard_page_is_served_from_snapshot_without_gateway(
+    tmp_path: Path,
+) -> None:
+    snapshot = Snapshot(
+        generated_at="2026-12-18T12:00:00+00:00",
+        objectives=(
+            SnapshotObjective(
+                objective="Zenith",
+                display_name="Zenith",
+                category="Combat",
+                weighted=True,
+                total=3,
+                entries=(
+                    LeaderboardScore(name="Alice", score=300, rank=1),
+                    LeaderboardScore(name="Bob", score=200, rank=2),
+                    LeaderboardScore(name="Charlie", score=100, rank=3),
+                ),
+            ),
+        ),
+        weight_leaderboard=(),
+        players={},
+    )
+    await FileSnapshotStore(tmp_path).write(snapshot)
+    gateway = RecordingGateway()
+    gateway.page_error = AssertionError("gateway should not be used")
+    app = create_app(
+        make_settings(tmp_path),
+        gateway=gateway,
+        cache=AsyncTTLCache(),
+        snapshot_store=FileSnapshotStore(tmp_path),
+    )
+
+    async with client_for(app) as client:
+        first = await client.get("/api/v1/leaderboards/Zenith?page=1&limit=2")
+        second = await client.get("/api/v1/leaderboards/Zenith?page=2&limit=2")
+
+    assert first.status_code == 200
+    assert first.json() == {
+        "objective": "Zenith",
+        "displayName": "Zenith",
+        "category": "Combat",
+        "page": 1,
+        "limit": 2,
+        "total": 3,
+        "scores": [
+            {"name": "Alice", "score": 300, "rank": 1},
+            {"name": "Bob", "score": 200, "rank": 2},
+        ],
+    }
+    assert second.status_code == 200
+    assert second.json()["scores"] == [
+        {"name": "Charlie", "score": 100, "rank": 3},
+    ]
+    assert gateway.page_calls == []
 
 
 async def test_weight_leaderboard_without_snapshot_returns_503(

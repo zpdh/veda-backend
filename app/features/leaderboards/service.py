@@ -59,11 +59,19 @@ class LeaderboardService:
 
     async def get_weight_leaderboard(
         self,
-    ) -> tuple[str, tuple[WeightEntry, ...]]:
+        page: int = 1,
+        limit: int = 100,
+    ) -> tuple[str, int, tuple[WeightEntry, ...]]:
         snapshot = await self._snapshot_store.get_current()
         if snapshot is None:
             raise snapshot_unavailable()
-        return snapshot.generated_at, snapshot.weight_leaderboard
+        total = len(snapshot.weight_leaderboard)
+        start = (page - 1) * limit
+        return (
+            snapshot.generated_at,
+            total,
+            snapshot.weight_leaderboard[start : start + limit],
+        )
 
     async def get_leaderboard_page(
         self,
@@ -71,6 +79,21 @@ class LeaderboardService:
         page: int,
         limit: int,
     ) -> LeaderboardPage:
+        snapshot = await self._snapshot_store.get_current()
+        if snapshot is not None:
+            for item in snapshot.objectives:
+                if item.objective == objective:
+                    start = (page - 1) * limit
+                    return LeaderboardPage(
+                        objective=item.objective,
+                        display_name=item.display_name,
+                        category=item.category,
+                        page=page,
+                        limit=limit,
+                        total=item.total,
+                        scores=item.entries[start : start + limit],
+                    )
+
         async def load() -> LeaderboardPage:
             return await self._gateway.get_leaderboard_page(
                 objective, page, limit

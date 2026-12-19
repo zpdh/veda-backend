@@ -48,9 +48,15 @@ async def list_objectives(
 @router.get("/weight", response_model=WeightLeaderboardResponse)
 async def get_weight_leaderboard(
     service: Annotated[LeaderboardService, Depends(_get_service)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
 ) -> WeightLeaderboardResponse:
-    generated_at, entries = await service.get_weight_leaderboard()
-    return weight_leaderboard_response(generated_at, entries)
+    generated_at, total, entries = await service.get_weight_leaderboard(
+        page, limit
+    )
+    return weight_leaderboard_response(
+        generated_at, page, limit, total, entries
+    )
 
 
 @router.get("/{objective}", response_model=LeaderboardPageResponse)
