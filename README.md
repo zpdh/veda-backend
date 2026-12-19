@@ -39,5 +39,24 @@ basedpyright app tests
 
 ## Snapshot ingest
 
-The snapshot ingest job entrypoint (`python -m app.jobs.ingest`) will be added
-by the snapshot slice.
+Run the ingest job from the repository root:
+
+```bash
+python -m app.jobs.ingest
+```
+
+It fetches `/leaderboards` and every objective's pages (`limit=100`, bounded
+concurrency 8), computes Veda weight from `config/leaderboards.json`, and
+atomically writes `snapshot-<timestamp>.json.gz` into `SNAPSHOT_DIR` (default
+`data/snapshots`). The `latest` pointer file is updated atomically and only the
+newest `SNAPSHOT_KEEP` snapshot files are retained.
+
+The API loads the `latest` snapshot at startup and hot-reloads it whenever the
+pointer changes. Set `SNAPSHOT_REFRESH_SECONDS` to a positive number to also run
+the ingest in-process on that interval (external cron is the recommended
+default). Without a snapshot, `/api/v1/meta` reports `{"snapshot": null}` and
+proxy routes continue to work.
+
+Relevant environment variables: `SNAPSHOT_DIR`, `SNAPSHOT_KEEP`,
+`SNAPSHOT_REFRESH_SECONDS`, `LEADERBOARD_CONFIG_PATH`, `MONUMENTA_API_URL`,
+`LOG_LEVEL`.
