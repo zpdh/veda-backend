@@ -29,6 +29,25 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 Health check: `GET /api/v1/healthz` returns `{"status": "ok"}`.
 
+## API endpoints
+
+All endpoints are under `/api/v1` and return camelCase JSON. Errors use the
+envelope `{"errorCode", "message", "details"}`.
+
+| Method | Path | Source | Description |
+| --- | --- | --- | --- |
+| GET | `/leaderboards` | snapshot or live cache | List objectives with `weighted` flag |
+| GET | `/leaderboards/weight` | snapshot | Veda weight leaderboard (`generatedAt`, rounded weights) |
+| GET | `/leaderboards/{objective}?page=&limit=` | live cache | Paginated objective leaderboard (limit 1–100) |
+| GET | `/players?q=&limit=` | snapshot | Case-insensitive player prefix search (limit 1–100) |
+| GET | `/players/{player}` | snapshot | Player weight, rank and objective entries |
+| GET | `/players/{player}/achievements` | live cache | Advancement completion progress (`completed`/`total`) |
+| GET | `/meta` | snapshot | Snapshot metadata or `null` |
+| GET | `/healthz` | — | Liveness |
+
+Snapshot-backed endpoints return `503 ERR_SNAPSHOT_UNAVAILABLE` when no
+snapshot is loaded.
+
 ## Test, lint, typecheck
 
 ```bash
