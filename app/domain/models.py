@@ -11,6 +11,14 @@ class ObjectiveInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class ObjectiveSummary:
+    objective: str
+    display_name: str
+    category: str
+    weighted: bool
+
+
+@dataclass(frozen=True, slots=True)
 class LeaderboardScore:
     name: str
     score: int
