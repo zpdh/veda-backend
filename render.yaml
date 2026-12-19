@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: veda-backend
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/v1/healthz
+    envVars:
+      - key: MONUMENTA_API_URL
+        value: https://api.playmonumenta.com
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SNAPSHOT_DIR
+        value: /app/data/snapshots
+      - key: SNAPSHOT_REFRESH_SECONDS
+        value: "21600"
+      - key: SNAPSHOT_KEEP
+        value: "3"
+      - key: PLAYER_HEAD_CACHE_DIR
+        value: /app/data/heads
+      - key: PLAYER_HEAD_CACHE_MAX_FILES
+        value: "5000"
+      - key: LEADERBOARD_CONFIG_PATH
+        value: config/leaderboards.json
+      - key: LOG_LEVEL
+        value: INFO
+    disk:
+      name: veda-data
+      mountPath: /app/data
+      sizeGB: 1
