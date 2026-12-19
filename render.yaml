@@ -2,7 +2,7 @@ services:
   - type: web
     name: veda-backend
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /api/v1/healthz
     envVars:
       - key: MONUMENTA_API_URL
@@ -23,7 +23,3 @@ services:
         value: config/leaderboards.json
       - key: LOG_LEVEL
         value: INFO
-    disk:
-      name: veda-data
-      mountPath: /app/data
-      sizeGB: 1

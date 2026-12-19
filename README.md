@@ -87,12 +87,14 @@ proxy routes continue to work.
 
 ## Deployment
 
-`render.yaml` describes a single Render web service with a persistent disk
-mounted at `/app/data` (snapshots and head cache) and in-process refresh every
-6 hours (`SNAPSHOT_REFRESH_SECONDS=21600`). Set `CORS_ORIGINS` to the frontend
-origin when the frontend calls the backend directly. The Docker image is
-stateless apart from `/app/data`, so any container host with a volume or an
-external cron running `python -m app.jobs.ingest` works as well.
+`render.yaml` describes a single Render free-tier web service. The container
+filesystem is ephemeral, so on boot (including after a free-tier spin-down)
+the in-process refresh builds a fresh snapshot immediately because none is
+present yet, and refreshes it every 6 hours (`SNAPSHOT_REFRESH_SECONDS=21600`).
+Set `CORS_ORIGINS` to the frontend origin when the frontend calls the backend
+directly. The Docker image is stateless apart from `/app/data`, so any container
+host with a volume or an external cron running `python -m app.jobs.ingest`
+works as well.
 
 Relevant environment variables: `SNAPSHOT_DIR`, `SNAPSHOT_KEEP`,
 `SNAPSHOT_REFRESH_SECONDS`, `LEADERBOARD_CONFIG_PATH`, `MONUMENTA_API_URL`,
